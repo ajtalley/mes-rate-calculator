@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Morris Export Services - Rate Calculator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root { --mes-blue: #1e40af; --mes-gold: #ca8a04; }
+    body { font-family: system-ui, -apple-system, sans-serif; }
+    .module-tab { padding: 0.75rem 1.5rem; font-weight: 500; border-bottom: 3px solid transparent; transition: all 0.15s; cursor: pointer; }
+    .module-tab:hover:not(:disabled) { background: #f8fafc; }
+    .module-tab.active { border-color: var(--mes-blue); color: var(--mes-blue); background: #eff6ff; }
+    .module-tab:disabled { opacity: 0.4; cursor: not-allowed; }
+    .input-label { display: block; font-size: 0.8125rem; font-weight: 500; color: #475569; margin-bottom: 0.25rem; }
+    .input-field { width: 100%; border: 1px solid #cbd5e1; border-radius: 0.375rem; padding: 0.5rem 0.75rem; font-size: 0.875rem; }
+    .input-field:focus { outline: none; border-color: var(--mes-blue); box-shadow: 0 0 0 3px rgba(30, 64, 175, 0.1); }
+    .breakdown-section { background: #f8fafc; border-radius: 0.5rem; padding: 1rem; margin-top: 1rem; }
+    .breakdown-title { font-weight: 600; font-size: 0.875rem; color: #334155; margin-bottom: 0.5rem; }
+    .fee-item { display: flex; justify-content: space-between; font-size: 0.8125rem; padding: 0.25rem 0; }
+    .fee-item.zero { color: #cbd5e1; }
+    .fee-item.active { color: #1e40af; font-weight: 500; }
+    .fee-item.superseded { color: #cbd5e1; text-decoration: line-through; }
+    .calc-total { background: #1e40af; color: white; margin: 1rem -1.5rem -1.5rem; padding: 1rem 1.5rem; border-radius: 0 0 0.5rem 0.5rem; display: flex; justify-content: space-between; font-weight: 600; font-size: 1.125rem; }
+    .quote-item { border: 1px solid #e2e8f0; border-radius: 0.5rem; padding: 1rem; margin-bottom: 0.75rem; }
+    .quote-item:hover { border-color: #cbd5e1; }
+  </style>
+</head>
+<body class="bg-slate-100 min-h-screen">
+  <header class="bg-white border-b shadow-sm sticky top-0 z-20">
+    <div class="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 bg-blue-800 rounded-lg flex items-center justify-center text-white font-bold text-xl">M</div>
+        <div>
+          <h1 class="font-bold text-lg text-slate-900">Morris Export Services</h1>
+          <p class="text-xs text-slate-500">1225 McCarty St, Houston TX 77029</p>
+        </div>
+      </div>
+      <div id="quote-badge" class="hidden bg-blue-100 text-blue-800 px-4 py-2 rounded-full text-sm font-semibold cursor-pointer hover:bg-blue-200" onclick="MES.renderModule('quote')">
+        <span id="quote-count">0</span> items | <span id="quote-total-badge">$0.00</span>
+      </div>
+    </div>
+    <div class="max-w-5xl mx-auto px-4 flex gap-1 overflow-x-auto border-t">
+      <button class="module-tab active" data-module="container-load">Container Load/Unload</button>
+      <button class="module-tab" data-module="drayage" disabled>Drayage</button>
+      <button class="module-tab" data-module="trucking" disabled>Trucking</button>
+      <button class="module-tab" data-module="storage" disabled>Storage</button>
+      <button class="module-tab" data-module="quote">Quote</button>
+    </div>
+  </header>
+
+  <main class="max-w-5xl mx-auto p-4">
+    <div id="module-container"></div>
+  </main>
+
+  <footer class="max-w-5xl mx-auto px-4 py-6 text-center text-xs text-slate-400">
+    Morris Export Services | Rates subject to change | For budgetary purposes only
+  </footer>
+
+  <script>
+    const MES = {
+      quote: [],
+      currentModule: 'container-load',
+
+      fmt: (n) => {
+        if (typeof n !== 'number' || isNaN(n)) return 'POR';
+        return '$' + n.toFixed(2).replace(/\d(?=(\d{3})+\.)/g, '$&,');
+      },
+
+      roundUp: (n, decimals = 0) => {
+        const factor = Math.pow(10, decimals);
+        return Math.ceil(n * factor) / factor;
+      },
+
+      // ========================================================================
+      // CONTAINER LOAD/UNLOAD RATE TABLES
+      // ========================================================================
+      containerLoad: {
+        // Standard container base rates
+        stdBaseRates: {
+          20: { import: 300, export: 450, exportSled: 1250 },
+          40: { import: 375, export: 525, exportSled: 1900 },
+          45: { import: 450, export: 600, exportSled: 2100 }
+        },
+
+        // Container sled prices (for export only)
+        sledPrices: { 20: 1250, 40: 1900, 45: 2100 },
+
+        // EXPORT FR base rate table by weight AND # of items
+        exportFRBaseRates: {
+          12000:  [725, 800, 850, 900, 950],
+          18000:  [775, 850, 900, 950, 1000],
+          27000:  [875, 950, 1000, 1050, 1100],
+          37000:  [1000, 1100, 1150, 1200, 1250],
+          46000:  [1150, 1275, 1325, 1375, 1425],
+          56000:  [1300, 1425, 1500, 1550, 1600],
+          65000:  [1450, 1600, 1700, 1775, 1850],
+          74000:  [1625, 1775, 1900, 1975, 2050],
+          83000:  [1800, 1975, 2125, 2225, 2300],
+          107000: [2000, 2300, 2400, 2500, 2600]
+        },
+
+        // IMPORT FR/OT base rates - weight only (simpler structure)
+        importFRBaseRates: {
+          12000: 300,
+          18000: 350,
+          27000: 525,
+          37000: 525,
+          46000: 525,
+          56000: 625,
+          65000: 725,
+          74000: 825,
+          83000: 900,
+          107000: 1150
+        },
+
+        // Import OT = FR base + 100, with minimums
+        importOTMinimums: { 20: 400, 40: 475 },
+
+        // Export OT derived from FR: OT = FR * multiplier + 100, with min
+        exportOTMultipliers: {
+          20: { mult: 0.65, add: 100, min: 450 },
+          40: { mult: 0.75, add: 100, min: 525 }
+        },
+
+        // Heavy item excess fees (Import)
+        importExcessFees: { 46000: 625, 56000: 725, above: 825 },
+
+        // Heavy item excess fees (Export) by container size
+        exportExcessFees: {
+          20: { 27000: 670, 37000: 750, 46000: 850, above: 945 },
+          40: { 27000: 760, 37000: 850, 46000: 965, above: 1075 },
+          45: { 27000: 760, 37000: 850, 46000: 965, above: 1075 }
+        },
+
+        // Floor loaded minimums
+        floorLoadMin: {
+          import: { 20: 400, 40: 600, 45: 600 },
+          export: { 20: 550, 40: 750, 45: 750 }
+        },
+
+        fees: {
+          grounding: 100,
+          stinger: 175,
+          hazmatImport: 125,
+          hazmatExport: 200,
+          bond: 125
+        },
+
+        otfrFees: {
+          tarping20: 150,
+          tarping40: 200,
+          stinger: 175,
+          hazmat: 200,
+          bond: 125
+        },
+
+        // Get EXPORT FR base rate (weight + items matrix)
+        getExportFRBaseRate: function(grossWeight, numItems) {
+          const thresholds = Object.keys(this.exportFRBaseRates).map(Number).sort((a, b) => a - b);
+          let rateRow = this.exportFRBaseRates[thresholds[thresholds.length - 1]];
+          for (const threshold of thresholds) {
+            if (grossWeight <= threshold) {
+              rateRow = this.exportFRBaseRates[threshold];
+              break;
+            }
+          }
+          const colIndex = Math.min(Math.max(numItems, 1), 5) - 1;
+          return rateRow[colIndex];
+        },
+
+        // Get IMPORT FR base rate (weight only)
+        getImportFRBaseRate: function(grossWeight) {
+          const thresholds = Object.keys(this.importFRBaseRates).map(Number).sort((a, b) => a - b);
+          for (const threshold of thresholds) {
+            if (grossWeight <= threshold) {
+              return this.importFRBaseRates[threshold];
+            }
+          }
+          return this.importFRBaseRates[107000];
+        },
+
+        // Get EXPORT OT base rate (derived from FR)
+        getExportOTBaseRate: function(containerSize, grossWeight, numItems) {
+          const frBase = this.getExportFRBaseRate(grossWeight, numItems);
+          const mult = this.exportOTMultipliers[containerSize] || this.exportOTMultipliers[40];
+          return Math.max(frBase * mult.mult + mult.add, mult.min);
+        },
+
+        // Get IMPORT OT base rate (FR + 100, with min)
+        getImportOTBaseRate: function(containerSize, grossWeight) {
+          const frBase = this.getImportFRBaseRate(grossWeight);
+          const min = this.importOTMinimums[containerSize] || this.importOTMinimums[40];
+          return Math.max(frBase + 100, min);
+        },
+
+        calcOverweightSurcharge: function(grossWeight) {
+          if (grossWeight <= 40000) return 0;
+          return MES.roundUp((grossWeight - 40000) / 2000) * 10;
+        },
+
+        // Calculate standard container rate
+        calcStandardContainer: function(inputs) {
+          const { importExport, containerSize, grossWeight, heaviestItem, longestItem,
+                  handLoaded, numItems, palletizing, stingerRequired, bonded, hazmat, containerSled } = inputs;
+
+          const breakdown = {
+            baseRate: 0, overweightSurcharge: 0, groundingFee: 0, stingerFee: 0,
+            hazmatFee: 0, bondFee: 0, floorLoadFee: 0, excessFee: 0, total: 0,
+            method: 'Standard', baseSuperseded: false
+          };
+
+          const isImport = importExport === 'Import';
+          const size = parseInt(containerSize);
+
+          // Base rate
+          if (isImport) {
+            breakdown.baseRate = this.stdBaseRates[size]?.import || 375;
+          } else {
+            breakdown.baseRate = containerSled === 'Yes'
+              ? (this.sledPrices[size] || 1900)
+              : (this.stdBaseRates[size]?.export || 525);
+          }
+
+          breakdown.overweightSurcharge = this.calcOverweightSurcharge(grossWeight);
+
+          // Grounding fee
+          if (heaviestItem > 6000 || longestItem > 10 || stingerRequired === 'Yes') {
+            breakdown.groundingFee = this.fees.grounding;
+          }
+
+          if (stingerRequired === 'Yes') breakdown.stingerFee = this.fees.stinger;
+          if (hazmat === 'Yes') breakdown.hazmatFee = isImport ? this.fees.hazmatImport : this.fees.hazmatExport;
+          if (bonded === 'Yes') breakdown.bondFee = this.fees.bond;
+
+          // Floor loaded calculation
+          if (handLoaded === 'Yes') {
+            const minRate = isImport ? (this.floorLoadMin.import[size] || 600) : (this.floorLoadMin.export[size] || 750);
+            let multiplier = (palletizing === 'No' && numItems > 20) ? 2 : 1;
+            breakdown.floorLoadFee = Math.max(minRate, numItems) * multiplier;
+            breakdown.floorLoadFee += breakdown.overweightSurcharge;
+          }
+
+          // Heavy item excess fee (only if NOT floor loaded)
+          if (handLoaded === 'No' && heaviestItem >= 20000) {
+            if (isImport) {
+              if (heaviestItem <= 46000) breakdown.excessFee = this.importExcessFees[46000];
+              else if (heaviestItem <= 56000) breakdown.excessFee = this.importExcessFees[56000];
+              else breakdown.excessFee = this.importExcessFees.above;
+            } else {
+              const fees = this.exportExcessFees[size] || this.exportExcessFees[40];
+              if (heaviestItem <= 27000) breakdown.excessFee = fees[27000];
+              else if (heaviestItem <= 37000) breakdown.excessFee = fees[37000];
+              else if (heaviestItem <= 46000) breakdown.excessFee = fees[46000];
+              else breakdown.excessFee = fees.above;
+            }
+          }
+
+          // Calculate totals for each path
+          const stdTotal = breakdown.baseRate + breakdown.overweightSurcharge +
+                          breakdown.groundingFee + breakdown.stingerFee +
+                          breakdown.hazmatFee + breakdown.bondFee;
+
+          const hvyTotal = breakdown.excessFee + breakdown.hazmatFee +
+                          breakdown.bondFee + breakdown.groundingFee + breakdown.stingerFee;
+
+          const flTotal = breakdown.floorLoadFee + breakdown.groundingFee +
+                         breakdown.stingerFee + breakdown.hazmatFee + breakdown.bondFee;
+
+          // Take maximum of applicable paths
+          if (handLoaded === 'Yes' && flTotal >= stdTotal) {
+            breakdown.total = flTotal;
+            breakdown.method = 'Floor Loaded';
+            breakdown.baseSuperseded = true;
+          } else if (handLoaded === 'No' && heaviestItem >= 20000 && hvyTotal >= stdTotal) {
+            breakdown.total = hvyTotal;
+            breakdown.method = 'Heavy Item';
+            breakdown.baseSuperseded = true;
+          } else {
+            breakdown.total = stdTotal;
+            breakdown.method = 'Standard';
+          }
+
+          return breakdown;
+        },
+
+        // Calculate OT/FR container rate
+        calcOTFR: function(inputs) {
+          const { importExport, containerSize, containerType, grossWeight, tallestItem,
+                  widestItem, numItems, topLoadUnload, stingerRequired, bonded, hazmat,
+                  axlesToSecure, trackedEquipment, excessBlocking } = inputs;
+
+          const breakdown = {
+            baseRate: 0, tarpingFee: 0, stingerFee: 0, hazmatFee: 0, bondFee: 0,
+            overheightFee: 0, superOverheightFee: 0, overwidthFee: 0,
+            axlesFee: 0, tracksFee: 0, excessBlockingFee: 0, total: 0
+          };
+
+          const isImport = importExport === 'Import';
+          const isFR = containerType === 'FR';
+          const size = parseInt(containerSize);
+          const items = parseInt(numItems) || 1;
+
+          // Base rate - DIFFERENT for Import vs Export
+          if (isImport) {
+            // Import uses weight-only lookup
+            if (isFR) {
+              breakdown.baseRate = this.getImportFRBaseRate(grossWeight);
+            } else {
+              breakdown.baseRate = this.getImportOTBaseRate(size, grossWeight);
+            }
+            // Import OT/FR still has tarping, stinger, hazmat, bond fees
+            if (!isFR) {
+              if (tallestItem >= 7.5 || topLoadUnload === 'Yes') {
+                breakdown.tarpingFee = size === 20 ? this.otfrFees.tarping20 : this.otfrFees.tarping40;
+              }
+              if (stingerRequired === 'Yes') breakdown.stingerFee = this.otfrFees.stinger;
+            }
+          } else {
+            // Export uses weight+items matrix for FR, derived for OT
+            if (isFR) {
+              breakdown.baseRate = this.getExportFRBaseRate(grossWeight, items);
+            } else {
+              breakdown.baseRate = this.getExportOTBaseRate(size, grossWeight, items);
+            }
+
+            // Export-specific dimensional/equipment fees
+            if (!isFR) {
+              if (tallestItem >= 7.5 || topLoadUnload === 'Yes') {
+                breakdown.tarpingFee = size === 20 ? this.otfrFees.tarping20 : this.otfrFees.tarping40;
+              }
+              if (stingerRequired === 'Yes') breakdown.stingerFee = this.otfrFees.stinger;
+            }
+
+            // Dimensional fees (export only)
+            if (tallestItem > 9 && tallestItem <= 15) {
+              breakdown.overheightFee = Math.max(0, (MES.roundUp(tallestItem) - 9) * 0.05 * breakdown.baseRate);
+            }
+            if (tallestItem > 15) {
+              breakdown.superOverheightFee = Math.max(0, (MES.roundUp(tallestItem) - 9) * 0.10 * breakdown.baseRate);
+            }
+            if (isFR && widestItem > 9) {
+              breakdown.overwidthFee = Math.max(0, (MES.roundUp(widestItem) - 9) * 0.05 * breakdown.baseRate);
+            }
+            if (isFR && axlesToSecure > 0) {
+              breakdown.axlesFee = axlesToSecure * 0.05 * breakdown.baseRate;
+            }
+            if (isFR && trackedEquipment === 'Yes') {
+              breakdown.tracksFee = 0.05 * breakdown.baseRate;
+            }
+            if (isFR && excessBlocking === 'Yes') {
+              breakdown.excessBlockingFee = Math.min(35 * grossWeight / 2000, 350);
+            }
+          }
+
+          // Common fees (both import and export)
+          if (hazmat === 'Yes') breakdown.hazmatFee = this.otfrFees.hazmat;
+          if (bonded === 'Yes') breakdown.bondFee = this.otfrFees.bond;
+
+          breakdown.total = breakdown.baseRate + breakdown.tarpingFee + breakdown.stingerFee +
+                           breakdown.hazmatFee + breakdown.bondFee + breakdown.overheightFee +
+                           breakdown.superOverheightFee + breakdown.overwidthFee + breakdown.axlesFee +
+                           breakdown.tracksFee + breakdown.excessBlockingFee;
+
+          return breakdown;
+        }
+      },
+
+      // ========================================================================
+      // QUOTE MANAGEMENT
+      // ========================================================================
+      addToQuote: function(item) {
+        item.id = Date.now();
+        this.quote.push(item);
+        this.updateQuoteBadge();
+        this.showToast('Added to quote: ' + item.description);
+      },
+
+      removeFromQuote: function(id) {
+        this.quote = this.quote.filter(i => i.id !== id);
+        this.updateQuoteBadge();
+        if (this.currentModule === 'quote') this.renderModule('quote');
+      },
+
+      updateQuoteBadge: function() {
+        const badge = document.getElementById('quote-badge');
+        if (this.quote.length > 0) {
+          const total = this.quote.reduce((s, i) => s + i.total, 0);
+          document.getElementById('quote-count').textContent = this.quote.length;
+          document.getElementById('quote-total-badge').textContent = this.fmt(total);
+          badge.classList.remove('hidden');
+        } else {
+          badge.classList.add('hidden');
+        }
+      },
+
+      showToast: function(msg) {
+        const toast = document.createElement('div');
+        toast.className = 'fixed bottom-4 right-4 bg-green-600 text-white px-6 py-3 rounded-lg shadow-lg z-50';
+        toast.textContent = msg;
+        document.body.appendChild(toast);
+        setTimeout(() => toast.remove(), 2500);
+      },
+
+      // ========================================================================
+      // UI RENDERING
+      // ========================================================================
+      renderModule: function(moduleName) {
+        this.currentModule = moduleName;
+        document.querySelectorAll('.module-tab').forEach(t =>
+          t.classList.toggle('active', t.dataset.module === moduleName)
+        );
+
+        const container = document.getElementById('module-container');
+
+        if (moduleName === 'container-load') {
+          container.innerHTML = this.renderContainerLoadModule();
+          this.initContainerLoadModule();
+        } else if (moduleName === 'quote') {
+          container.innerHTML = this.renderQuoteModule();
+          this.initQuoteModule();
+        }
+      },
+
+      renderQuoteModule: function() {
+        if (this.quote.length === 0) {
+          return `
+            <div class="bg-white rounded-lg shadow-sm border p-8 text-center">
+              <div class="w-16 h-16 bg-slate-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <svg class="w-8 h-8 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path>
+                </svg>
+              </div>
+              <h2 class="text-lg font-bold text-slate-800 mb-2">Quote is Empty</h2>
+              <p class="text-slate-500 mb-4">Add services using the calculators to build your quote.</p>
+              <button onclick="MES.renderModule('container-load')" class="bg-blue-800 hover:bg-blue-900 text-white px-6 py-2 rounded-lg font-medium">
+                Go to Container Load/Unload
+              </button>
+            </div>
+          `;
+        }
+
+        let itemsHtml = '';
+        this.quote.forEach(item => {
+          itemsHtml += `
+            <div class="quote-item">
+              <div class="flex justify-between items-start">
+                <div>
+                  <p class="font-semibold text-slate-800">${item.description}</p>
+                  <p class="text-sm text-slate-500">${item.details || ''}</p>
+                </div>
+                <div class="text-right">
+                  <p class="font-bold text-lg text-blue-800">${this.fmt(item.total)}</p>
+                  <button onclick="MES.removeFromQuote(${item.id})" class="text-xs text-red-500 hover:text-red-700">Remove</button>
+                </div>
+              </div>
+            </div>
+          `;
+        });
+
+        const total = this.quote.reduce((s, i) => s + i.total, 0);
+
+        return `
+          <div class="bg-white rounded-lg shadow-sm border p-6">
+            <h2 class="text-lg font-bold text-slate-800 mb-4">Quote Summary</h2>
+            <div id="quote-items">${itemsHtml}</div>
+            <div class="border-t-2 border-slate-200 mt-4 pt-4 flex justify-between items-center">
+              <span class="text-lg font-bold text-slate-800">Total Estimate</span>
+              <span class="text-2xl font-bold text-blue-800">${this.fmt(total)}</span>
+            </div>
+            <div class="mt-6 flex gap-3">
+              <button onclick="MES.quote=[];MES.updateQuoteBadge();MES.renderModule('quote')" class="flex-1 border border-red-300 text-red-600 hover:bg-red-50 py-3 rounded-lg font-medium">
+                Clear Quote
+              </button>
+              <button onclick="window.print()" class="flex-1 bg-blue-800 hover:bg-blue-900 text-white py-3 rounded-lg font-medium">
+                Print / Save
+              </button>
+            </div>
+          </div>
+          <p class="text-center text-xs text-slate-400 mt-4">Morris Export Services | 1225 McCarty St, Houston TX 77029 | For budgetary purposes only</p>
+        `;
+      },
+
+      initQuoteModule: function() {
+        // Any quote-specific initialization
+      },
+
+      renderContainerLoadModule: function() {
+        return `
+          <div class="grid lg:grid-cols-2 gap-6">
+            <div class="bg-white rounded-lg shadow-sm border p-6">
+              <h2 class="text-lg font-bold text-slate-800 mb-1">Container Loading / Unloading</h2>
+              <p class="text-sm text-slate-500 mb-4">Transload rate calculator</p>
+
+              <div class="flex rounded-lg bg-slate-100 p-1 mb-6">
+                <button id="type-standard" class="flex-1 py-2 px-4 rounded-md text-sm font-medium transition bg-white shadow text-blue-800">
+                  Standard Container
+                </button>
+                <button id="type-otfr" class="flex-1 py-2 px-4 rounded-md text-sm font-medium transition text-slate-600">
+                  Open Top / Flatrack
+                </button>
+              </div>
+
+              <!-- Standard Container Inputs -->
+              <div id="standard-inputs">
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label class="input-label">Import or Export?</label>
+                    <select id="std-importExport" class="input-field">
+                      <option value="Import">Import (Unload)</option>
+                      <option value="Export">Export (Load)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="input-label">Container Size</label>
+                    <select id="std-containerSize" class="input-field">
+                      <option value="20">20'</option>
+                      <option value="40" selected>40'</option>
+                      <option value="45">45'</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label class="input-label">Container Type</label>
+                    <select id="std-containerType" class="input-field">
+                      <option value="GP">GP (General Purpose)</option>
+                      <option value="HC">HC (High Cube)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="input-label">Gross Cargo Weight (lbs)</label>
+                    <input type="number" id="std-grossWeight" class="input-field" value="20000" min="0" max="100000">
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label class="input-label">Heaviest Item (lbs)</label>
+                    <input type="number" id="std-heaviestItem" class="input-field" value="2000" min="0" max="100000">
+                  </div>
+                  <div>
+                    <label class="input-label">Longest Item (feet)</label>
+                    <input type="number" id="std-longestItem" class="input-field" value="8" min="0" max="60" step="0.5">
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label class="input-label">Hand / Floor Loaded?</label>
+                    <select id="std-handLoaded" class="input-field">
+                      <option value="No">No (Forkliftable)</option>
+                      <option value="Yes">Yes (Hand/Floor Load)</option>
+                    </select>
+                  </div>
+                  <div id="std-numItems-container" class="hidden">
+                    <label class="input-label"># Items</label>
+                    <input type="number" id="std-numItems" class="input-field" value="50" min="1" max="1000">
+                  </div>
+                </div>
+                <div id="std-palletizing-container" class="hidden mb-4">
+                  <label class="input-label">Palletizing for Loadout?</label>
+                  <select id="std-palletizing" class="input-field">
+                    <option value="No">No</option>
+                    <option value="Yes">Yes (+$65/pallet)</option>
+                  </select>
+                </div>
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label class="input-label">Stinger / Boom Required?</label>
+                    <select id="std-stingerRequired" class="input-field">
+                      <option value="No">No</option>
+                      <option value="Yes">Yes (+$175)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="input-label">Class 3 or 4 Bonded?</label>
+                    <select id="std-bonded" class="input-field">
+                      <option value="No">No</option>
+                      <option value="Yes">Yes (+$125)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label class="input-label">Haz-Mat?</label>
+                    <select id="std-hazmat" class="input-field">
+                      <option value="No">No</option>
+                      <option value="Yes">Yes</option>
+                    </select>
+                  </div>
+                  <div id="std-sled-container" class="hidden">
+                    <label class="input-label">Container Sled?</label>
+                    <select id="std-containerSled" class="input-field">
+                      <option value="No">No</option>
+                      <option value="Yes">Yes</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <!-- OT/FR Inputs -->
+              <div id="otfr-inputs" class="hidden">
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label class="input-label">Import or Export?</label>
+                    <select id="otfr-importExport" class="input-field">
+                      <option value="Import">Import (Unload)</option>
+                      <option value="Export" selected>Export (Load)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="input-label">Container Size</label>
+                    <select id="otfr-containerSize" class="input-field">
+                      <option value="20">20'</option>
+                      <option value="40" selected>40'</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label class="input-label">Container Type</label>
+                    <select id="otfr-containerType" class="input-field">
+                      <option value="FR">FR (Flatrack)</option>
+                      <option value="OT">OT (Open Top)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="input-label">Gross Cargo Weight (lbs)</label>
+                    <input type="number" id="otfr-grossWeight" class="input-field" value="60000" min="0" max="120000">
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label class="input-label">Tallest Item (feet)</label>
+                    <input type="number" id="otfr-tallestItem" class="input-field" value="8" min="0" max="20" step="0.01">
+                  </div>
+                  <div>
+                    <label class="input-label">Widest Item (feet)</label>
+                    <input type="number" id="otfr-widestItem" class="input-field" value="8" min="0" max="15" step="0.01">
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label class="input-label"># Items Per OT/FR</label>
+                    <input type="number" id="otfr-numItems" class="input-field" value="1" min="1" max="10">
+                  </div>
+                  <div id="otfr-endwalls-container">
+                    <label class="input-label">End Walls Down? (FRs)</label>
+                    <select id="otfr-endWallsDown" class="input-field">
+                      <option value="No">No</option>
+                      <option value="Yes">Yes (Provide Quote)</option>
+                    </select>
+                  </div>
+                </div>
+                <div id="otfr-ot-options" class="hidden">
+                  <div class="grid grid-cols-2 gap-4 mb-4">
+                    <div>
+                      <label class="input-label">Top Load/Unload Required?</label>
+                      <select id="otfr-topLoadUnload" class="input-field">
+                        <option value="No">No</option>
+                        <option value="Yes">Yes</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="input-label">Stinger / Boom Required?</label>
+                      <select id="otfr-stingerRequired" class="input-field">
+                        <option value="No">No</option>
+                        <option value="Yes">Yes (+$175)</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label class="input-label">Class 3 or 4 Bonded?</label>
+                    <select id="otfr-bonded" class="input-field">
+                      <option value="No">No</option>
+                      <option value="Yes">Yes (+$125)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="input-label">Haz-Mat?</label>
+                    <select id="otfr-hazmat" class="input-field">
+                      <option value="No">No</option>
+                      <option value="Yes">Yes (+$200)</option>
+                    </select>
+                  </div>
+                </div>
+                <div id="otfr-fr-options">
+                  <div class="grid grid-cols-3 gap-4 mb-4">
+                    <div>
+                      <label class="input-label"># Axles to Secure</label>
+                      <input type="number" id="otfr-axlesToSecure" class="input-field" value="0" min="0" max="20">
+                    </div>
+                    <div>
+                      <label class="input-label">Tracked Equipment?</label>
+                      <select id="otfr-trackedEquipment" class="input-field">
+                        <option value="No">No</option>
+                        <option value="Yes">Yes</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="input-label">Excess Blocking?</label>
+                      <select id="otfr-excessBlocking" class="input-field">
+                        <option value="No">No</option>
+                        <option value="Yes">Yes</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Results Panel -->
+            <div>
+              <div class="bg-white rounded-lg shadow-sm border p-6">
+                <h3 class="text-lg font-bold text-slate-800 mb-4">Rate Calculation</h3>
+                <div id="calc-breakdown"></div>
+              </div>
+              <div id="storage-info" class="mt-4 p-4 bg-amber-50 border border-amber-200 rounded-lg">
+                <p class="text-sm font-medium text-amber-800">Storage Rates (if applicable):</p>
+                <p class="text-sm text-amber-700" id="storage-inside">Inside: $35/day with 1 week free</p>
+                <p class="text-sm text-amber-700" id="storage-outside">Outside: $20/day per FCL with 1 week free</p>
+              </div>
+              <button id="add-to-quote" class="mt-4 w-full bg-blue-800 hover:bg-blue-900 text-white py-3 rounded-lg font-semibold transition">
+                Add to Quote
+              </button>
+            </div>
+          </div>
+        `;
+      },
+
+      initContainerLoadModule: function() {
+        const self = this;
+
+        document.getElementById('type-standard').onclick = function() {
+          this.classList.add('bg-white', 'shadow', 'text-blue-800');
+          this.classList.remove('text-slate-600');
+          document.getElementById('type-otfr').classList.remove('bg-white', 'shadow', 'text-blue-800');
+          document.getElementById('type-otfr').classList.add('text-slate-600');
+          document.getElementById('standard-inputs').classList.remove('hidden');
+          document.getElementById('otfr-inputs').classList.add('hidden');
+          self.calculateContainerLoad();
+        };
+
+        document.getElementById('type-otfr').onclick = function() {
+          this.classList.add('bg-white', 'shadow', 'text-blue-800');
+          this.classList.remove('text-slate-600');
+          document.getElementById('type-standard').classList.remove('bg-white', 'shadow', 'text-blue-800');
+          document.getElementById('type-standard').classList.add('text-slate-600');
+          document.getElementById('standard-inputs').classList.add('hidden');
+          document.getElementById('otfr-inputs').classList.remove('hidden');
+          self.calculateContainerLoad();
+        };
+
+        // Standard container listeners
+        ['std-importExport', 'std-containerSize', 'std-containerType', 'std-grossWeight',
+         'std-heaviestItem', 'std-longestItem', 'std-handLoaded', 'std-numItems',
+         'std-palletizing', 'std-stingerRequired', 'std-bonded', 'std-hazmat', 'std-containerSled'
+        ].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) {
+            el.addEventListener('change', () => self.calculateContainerLoad());
+            el.addEventListener('input', () => self.calculateContainerLoad());
+          }
+        });
+
+        document.getElementById('std-handLoaded').addEventListener('change', function() {
+          document.getElementById('std-numItems-container').classList.toggle('hidden', this.value === 'No');
+          document.getElementById('std-palletizing-container').classList.toggle('hidden', this.value === 'No');
+        });
+
+        document.getElementById('std-importExport').addEventListener('change', function() {
+          document.getElementById('std-sled-container').classList.toggle('hidden', this.value === 'Import');
+        });
+
+        // OT/FR listeners
+        ['otfr-importExport', 'otfr-containerSize', 'otfr-containerType', 'otfr-grossWeight',
+         'otfr-tallestItem', 'otfr-widestItem', 'otfr-numItems', 'otfr-endWallsDown',
+         'otfr-topLoadUnload', 'otfr-stingerRequired', 'otfr-bonded', 'otfr-hazmat',
+         'otfr-axlesToSecure', 'otfr-trackedEquipment', 'otfr-excessBlocking'
+        ].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) {
+            el.addEventListener('change', () => self.calculateContainerLoad());
+            el.addEventListener('input', () => self.calculateContainerLoad());
+          }
+        });
+
+        document.getElementById('otfr-containerType').addEventListener('change', function() {
+          const isFR = this.value === 'FR';
+          document.getElementById('otfr-fr-options').classList.toggle('hidden', !isFR);
+          document.getElementById('otfr-ot-options').classList.toggle('hidden', isFR);
+          document.getElementById('otfr-endwalls-container').classList.toggle('hidden', !isFR);
+        });
+
+        // Hide export-only options for imports
+        document.getElementById('otfr-importExport').addEventListener('change', function() {
+          const isExport = this.value === 'Export';
+          // FR options only apply to exports
+          if (document.getElementById('otfr-containerType').value === 'FR') {
+            document.getElementById('otfr-fr-options').classList.toggle('hidden', !isExport);
+          }
+        });
+
+        // Add to quote button
+        document.getElementById('add-to-quote').onclick = function() {
+          self.addCurrentToQuote();
+        };
+
+        this.calculateContainerLoad();
+      },
+
+      calculateContainerLoad: function() {
+        const isStandard = !document.getElementById('standard-inputs').classList.contains('hidden');
+        let breakdown, inputs;
+
+        if (isStandard) {
+          inputs = {
+            importExport: document.getElementById('std-importExport').value,
+            containerSize: document.getElementById('std-containerSize').value,
+            containerType: document.getElementById('std-containerType').value,
+            grossWeight: parseFloat(document.getElementById('std-grossWeight').value) || 0,
+            heaviestItem: parseFloat(document.getElementById('std-heaviestItem').value) || 0,
+            longestItem: parseFloat(document.getElementById('std-longestItem').value) || 0,
+            handLoaded: document.getElementById('std-handLoaded').value,
+            numItems: parseInt(document.getElementById('std-numItems').value) || 1,
+            palletizing: document.getElementById('std-palletizing').value,
+            stingerRequired: document.getElementById('std-stingerRequired').value,
+            bonded: document.getElementById('std-bonded').value,
+            hazmat: document.getElementById('std-hazmat').value,
+            containerSled: document.getElementById('std-containerSled')?.value || 'No'
+          };
+          breakdown = this.containerLoad.calcStandardContainer(inputs);
+          this.renderStandardBreakdown(breakdown, inputs);
+        } else {
+          inputs = {
+            importExport: document.getElementById('otfr-importExport').value,
+            containerSize: document.getElementById('otfr-containerSize').value,
+            containerType: document.getElementById('otfr-containerType').value,
+            grossWeight: parseFloat(document.getElementById('otfr-grossWeight').value) || 0,
+            tallestItem: parseFloat(document.getElementById('otfr-tallestItem').value) || 0,
+            widestItem: parseFloat(document.getElementById('otfr-widestItem').value) || 0,
+            numItems: parseInt(document.getElementById('otfr-numItems').value) || 1,
+            endWallsDown: document.getElementById('otfr-endWallsDown').value,
+            topLoadUnload: document.getElementById('otfr-topLoadUnload').value,
+            stingerRequired: document.getElementById('otfr-stingerRequired').value,
+            bonded: document.getElementById('otfr-bonded').value,
+            hazmat: document.getElementById('otfr-hazmat').value,
+            axlesToSecure: parseInt(document.getElementById('otfr-axlesToSecure').value) || 0,
+            trackedEquipment: document.getElementById('otfr-trackedEquipment').value,
+            excessBlocking: document.getElementById('otfr-excessBlocking').value
+          };
+          breakdown = this.containerLoad.calcOTFR(inputs);
+          this.renderOTFRBreakdown(breakdown, inputs);
+        }
+
+        this.currentCalcInputs = inputs;
+        this.currentCalcBreakdown = breakdown;
+        this.currentCalcType = isStandard ? 'standard' : 'otfr';
+        this.updateStorageInfo(inputs.importExport, inputs.containerSize);
+      },
+
+      addCurrentToQuote: function() {
+        const inputs = this.currentCalcInputs;
+        const breakdown = this.currentCalcBreakdown;
+        const isStandard = this.currentCalcType === 'standard';
+
+        let description, details;
+        if (isStandard) {
+          description = `${inputs.containerSize}' ${inputs.containerType} Container ${inputs.importExport === 'Import' ? 'Unload' : 'Load'}`;
+          details = inputs.handLoaded === 'Yes' ? `Floor loaded, ${inputs.numItems} items` : `${inputs.grossWeight.toLocaleString()} lbs`;
+        } else {
+          description = `${inputs.containerSize}' ${inputs.containerType} ${inputs.importExport === 'Import' ? 'Unload' : 'Load'}`;
+          details = `${inputs.grossWeight.toLocaleString()} lbs, ${inputs.numItems} item(s)`;
+        }
+
+        this.addToQuote({
+          description,
+          details,
+          total: breakdown.total,
+          inputs: {...inputs},
+          breakdown: {...breakdown}
+        });
+      },
+
+      renderStandardBreakdown: function(breakdown, inputs) {
+        const baseClass = breakdown.baseSuperseded ? 'superseded' : 'active';
+        const html = `
+          <div class="breakdown-section">
+            <div class="breakdown-title">Base Charges</div>
+            <div class="fee-item ${baseClass}">
+              <span>Base Rate (${inputs.containerSize}' ${inputs.importExport}${inputs.containerSled === 'Yes' ? ' w/Sled' : ''})</span>
+              <span>${this.fmt(breakdown.baseRate)}</span>
+            </div>
+            <div class="fee-item ${breakdown.overweightSurcharge > 0 && !breakdown.baseSuperseded ? 'active' : 'zero'}">
+              <span>Overweight Surcharge</span>
+              <span>${this.fmt(breakdown.overweightSurcharge)}</span>
+            </div>
+            ${breakdown.floorLoadFee > 0 ? `
+            <div class="fee-item active">
+              <span>Floor Load Rate (${inputs.numItems} items)</span>
+              <span>${this.fmt(breakdown.floorLoadFee)}</span>
+            </div>` : ''}
+            ${breakdown.excessFee > 0 ? `
+            <div class="fee-item active">
+              <span>Heavy Item Fee (${inputs.heaviestItem.toLocaleString()} lbs)</span>
+              <span>${this.fmt(breakdown.excessFee)}</span>
+            </div>` : ''}
+          </div>
+          <div class="breakdown-section">
+            <div class="breakdown-title">Additional Fees</div>
+            <div class="fee-item ${breakdown.groundingFee > 0 ? 'active' : 'zero'}">
+              <span>Grounding Fee</span>
+              <span>${this.fmt(breakdown.groundingFee)}</span>
+            </div>
+            <div class="fee-item ${breakdown.stingerFee > 0 ? 'active' : 'zero'}">
+              <span>Stinger / Boom Fee</span>
+              <span>${this.fmt(breakdown.stingerFee)}</span>
+            </div>
+            <div class="fee-item ${breakdown.hazmatFee > 0 ? 'active' : 'zero'}">
+              <span>Haz-Mat Fee</span>
+              <span>${this.fmt(breakdown.hazmatFee)}</span>
+            </div>
+            <div class="fee-item ${breakdown.bondFee > 0 ? 'active' : 'zero'}">
+              <span>Bonded Fee</span>
+              <span>${this.fmt(breakdown.bondFee)}</span>
+            </div>
+          </div>
+          <div class="calc-total">
+            <span>Transload Rate</span>
+            <span>${this.fmt(breakdown.total)}</span>
+          </div>
+          <p class="text-xs text-slate-500 mt-3 text-right">Method: ${breakdown.method}</p>
+        `;
+        document.getElementById('calc-breakdown').innerHTML = html;
+      },
+
+      renderOTFRBreakdown: function(breakdown, inputs) {
+        const isFR = inputs.containerType === 'FR';
+        const isExport = inputs.importExport === 'Export';
+
+        let dimensionalHtml = '';
+        if (isExport) {
+          dimensionalHtml = `
+            <div class="breakdown-section">
+              <div class="breakdown-title">Dimensional Charges (Export)</div>
+              <div class="fee-item ${breakdown.overheightFee > 0 ? 'active' : 'zero'}">
+                <span>Overheight Fee</span>
+                <span>${this.fmt(breakdown.overheightFee)}</span>
+              </div>
+              <div class="fee-item ${breakdown.superOverheightFee > 0 ? 'active' : 'zero'}">
+                <span>Super Overheight Fee</span>
+                <span>${this.fmt(breakdown.superOverheightFee)}</span>
+              </div>
+              ${isFR ? `
+              <div class="fee-item ${breakdown.overwidthFee > 0 ? 'active' : 'zero'}">
+                <span>Overwidth Fee</span>
+                <span>${this.fmt(breakdown.overwidthFee)}</span>
+              </div>
+              <div class="fee-item ${breakdown.axlesFee > 0 ? 'active' : 'zero'}">
+                <span>Axle Securing (${inputs.axlesToSecure})</span>
+                <span>${this.fmt(breakdown.axlesFee)}</span>
+              </div>
+              <div class="fee-item ${breakdown.tracksFee > 0 ? 'active' : 'zero'}">
+                <span>Tracked Equipment</span>
+                <span>${this.fmt(breakdown.tracksFee)}</span>
+              </div>
+              <div class="fee-item ${breakdown.excessBlockingFee > 0 ? 'active' : 'zero'}">
+                <span>Excess Blocking</span>
+                <span>${this.fmt(breakdown.excessBlockingFee)}</span>
+              </div>` : ''}
+            </div>
+          `;
+        }
+
+        const html = `
+          <div class="breakdown-section">
+            <div class="breakdown-title">${isFR ? 'Flatrack' : 'Open Top'} ${inputs.importExport} Base Rate</div>
+            <div class="fee-item active">
+              <span>Base Rate (${inputs.containerSize}', ${inputs.grossWeight.toLocaleString()} lbs${isExport ? ', ' + inputs.numItems + ' item(s)' : ''})</span>
+              <span>${this.fmt(breakdown.baseRate)}</span>
+            </div>
+          </div>
+          ${dimensionalHtml}
+          <div class="breakdown-section">
+            <div class="breakdown-title">Additional Fees</div>
+            ${!isFR ? `
+            <div class="fee-item ${breakdown.tarpingFee > 0 ? 'active' : 'zero'}">
+              <span>Tarping Fee</span>
+              <span>${this.fmt(breakdown.tarpingFee)}</span>
+            </div>
+            <div class="fee-item ${breakdown.stingerFee > 0 ? 'active' : 'zero'}">
+              <span>Stinger / Boom Fee</span>
+              <span>${this.fmt(breakdown.stingerFee)}</span>
+            </div>` : ''}
+            <div class="fee-item ${breakdown.hazmatFee > 0 ? 'active' : 'zero'}">
+              <span>Haz-Mat Fee</span>
+              <span>${this.fmt(breakdown.hazmatFee)}</span>
+            </div>
+            <div class="fee-item ${breakdown.bondFee > 0 ? 'active' : 'zero'}">
+              <span>Bonded Fee</span>
+              <span>${this.fmt(breakdown.bondFee)}</span>
+            </div>
+          </div>
+          <div class="calc-total">
+            <span>Transload Rate</span>
+            <span>${this.fmt(breakdown.total)}</span>
+          </div>
+        `;
+        document.getElementById('calc-breakdown').innerHTML = html;
+      },
+
+      updateStorageInfo: function(importExport, containerSize) {
+        const isImport = importExport === 'Import';
+        const is20 = containerSize === '20';
+
+        if (isImport) {
+          document.getElementById('storage-inside').textContent =
+            is20 ? 'Inside: $20/day with 1 week free' : 'Inside: $35/day with 1 week free';
+          document.getElementById('storage-outside').textContent =
+            is20 ? 'Outside: $10/day per FCL with 1 week free' : 'Outside: $20/day per FCL with 1 week free';
+        } else {
+          document.getElementById('storage-inside').textContent =
+            is20 ? 'Inside: $20/day per FCL with 15 days free' : 'Inside: $35/day per FCL with 15 days free';
+          document.getElementById('storage-outside').textContent =
+            is20 ? 'Outside: $10/day per FCL with 15 days free' : 'Outside: $20/day per FCL with 15 days free';
+        }
+      }
+    };
+
+    document.addEventListener('DOMContentLoaded', function() {
+      document.querySelectorAll('.module-tab').forEach(tab => {
+        tab.addEventListener('click', function() {
+          if (!this.disabled) {
+            MES.renderModule(this.dataset.module);
+          }
+        });
+      });
+      MES.renderModule('container-load');
+    });
+  </script>
+</body>
+</html>
